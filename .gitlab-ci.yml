@@ -1,0 +1,120 @@
+stages:
+    - build
+    - deploy
+    - validate
+variables:
+    GATSBY_TELEMETRY_DISABLED: "1"
+    NODE_VERSION: "22"
+before_script:
+    - 'echo "[CI] Iniciando pipeline de deploy Gatsby + SFTP"'
+    - apk add --no-cache bash dos2unix
+    - "if [ -f .env ]; then dos2unix .env; set -a; source .env; set +a; fi"
+build_gatsby:
+    stage: build
+    image: "node:${NODE_VERSION}-alpine"
+    script:
+        - 'echo "[BUILD] Instalando dependencias..."'
+        - yarn install --frozen-lockfile
+        - 'echo "[BUILD] Compilando Gatsby..."'
+        - yarn project:publish
+        - 'echo "[BUILD] Build de Gatsby finalizado."'
+    artifacts:
+        paths:
+            - public
+    only:
+        - master
+deploy_sftp:
+    stage: deploy
+    image: "alpine:latest"
+    before_script:
+        - 'echo "[DEPLOY] Instalando lftp y openssh-client..."'
+        - apk add --no-cache bash dos2unix openssh-client
+        - "if [ -f .env ]; then dos2unix .env; set -a; source .env; set +a; fi"
+        - cat -A .env
+        - 'echo "[DEPLOY] Variables cargadas:"'
+        - |
+            echo "[DEPLOY] Configurando clave privada SSH..."
+            mkdir -p ~/.ssh
+            echo "$SFTP_PRIVATE_KEY" > ~/.ssh/id_rsa
+            chmod 600 ~/.ssh/id_rsa
+            eval $(ssh-agent -s)
+            ssh-add ~/.ssh/id_rsa
+            echo "Host *\n    StrictHostKeyChecking no" > ~/.ssh/config
+    script:
+        - 'echo "[DEPLOY] Validando variables necesarias..."'
+        - |
+            if [ -z "$SFTP_USER" ] || [ -z "$SFTP_HOST" ]; then
+              echo "❌ Variables SFTP obligatorias no definidas"; exit 1;
+            fi
+        - |
+            DEPLOY_PATH="/home/$SFTP_USER/public_html"
+            if [ -n "$SFTP_TARGET_PATH" ]; then
+              DEPLOY_PATH="$DEPLOY_PATH/$SFTP_TARGET_PATH"
+            fi
+        - |
+            echo "[DEPLOY] Subiendo archivos a: $DEPLOY_PATH"
+            echo "[DEBUG] Conectando a: $SFTP_USER@$SFTP_HOST"
+            if [ -z "$SFTP_USER" ]; then echo "❌ SFTP_USER no está definido"; exit 1; fi
+            if [ -z "$SFTP_HOST" ]; then echo "❌ SFTP_HOST no está definido"; exit 1; fi
+        - >
+            sftp -o StrictHostKeyChecking=no -i ~/.ssh/id_rsa $SFTP_USER@$SFTP_HOST
+            <<EOF
+
+            rm -rf $DEPLOY_PATH/*
+
+            mkdir -p $DEPLOY_PATH
+
+            put -r public/* $DEPLOY_PATH/
+
+            put public/.htaccess $DEPLOY_PATH/.htaccess
+
+            bye EOF
+        - 'echo "[DEPLOY] Deploy completado."'
+    only:
+        - master
+    dependencies:
+        - build_gatsby
+cache:
+    paths:
+        - node_modules/
+notify_success:
+    stage: validate
+    image: "alpine:latest"
+    before_script:
+        - 'echo "[DEPLOY] Instalando lftp y openssh-client..."'
+        - apk add --no-cache bash dos2unix openssh-client
+        - "if [ -f .env ]; then dos2unix .env; set -a; source .env; set +a; fi"
+        - cat -A .env
+        - |
+            echo "[DEPLOY] Configurando clave privada SSH..."
+            mkdir -p ~/.ssh
+            echo "$SFTP_PRIVATE_KEY" > ~/.ssh/id_rsa
+            chmod 600 ~/.ssh/id_rsa
+            eval $(ssh-agent -s)
+            ssh-add ~/.ssh/id_rsa
+            echo "Host *\n    StrictHostKeyChecking no" > ~/.ssh/config
+    script:
+        - |
+            DEPLOY_PATH="/home/$SFTP_USER/public_html"
+            if [ -n "$SFTP_TARGET_PATH" ]; then
+              DEPLOY_PATH="$DEPLOY_PATH/$SFTP_TARGET_PATH"
+            fi
+        - echo "✅ Proyecto desplegado en producción"
+        - |
+            echo "[DEPLOY] Validando conexion a: $DEPLOY_PATH"
+            echo "[DEBUG] Conectando a: $SFTP_USER@$SFTP_HOST"
+            if [ -z "$SFTP_USER" ]; then echo "❌ SFTP_USER no está definido"; exit 1; fi
+            if [ -z "$SFTP_HOST" ]; then echo "❌ SFTP_HOST no está definido"; exit 1; fi
+        - "echo \"\U0001F50E Validando existencia de .htaccess en $DEPLOY_PATH...\""
+        - >
+            sftp -o StrictHostKeyChecking=no -i ~/.ssh/id_rsa $SFTP_USER@$SFTP_HOST
+            <<EOF
+
+            ls $DEPLOY_PATH/.htaccess
+
+            bye EOF
+        - >-
+            if [ $? -eq 0 ]; then echo "✅ .htaccess existe"; else echo ".htaccess NO
+            existe"; exit 1; fi
+    only:
+        - master

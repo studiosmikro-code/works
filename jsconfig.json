@@ -1,0 +1,49 @@
+{
+	"compilerOptions": {
+		"baseUrl": ".",
+		"paths": {
+			"@static/*": [
+				"static/*"
+			],
+			"@*": [
+				"src/*"
+			],
+			"@layout/*": [
+				"src/layout/*"
+			],
+			"@quintara.ai/components/*": [
+				"src/components/*"
+			],
+			"@widgets/*": [
+				"src/widgets/*"
+			],
+			"@containers/*": [
+				"src/containers/*"
+			],
+			"@modules/*": [
+				"src/modules/*"
+			],
+			"@assets/*": [
+				"src/assets/*"
+			],
+			"@storage/*": [
+				"src/storage/*"
+			],
+			"@services/*": [
+				"src/services/*"
+			],
+			"@constants/*": [
+				"src/constants/*"
+			],
+			"@hooks/*": [
+				"src/hooks/*"
+			],
+			"@utils/*": [
+				"src/utils/*"
+			],
+			"@graphql/*": [
+				"src/graphql/*"
+			]
+		}
+	}
+}

@@ -1,0 +1,6 @@
+*.env text eol=lf
+.gitlab-ci.yml text eol=lf
+
+.env merge=ours
+static/api/contact.json merge=ours
+static/api/schema.json merge=ours

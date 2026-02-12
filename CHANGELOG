@@ -1,0 +1,225 @@
+# CHANGELOG
+
+Este documento resume los últimos cambios relevantes del template **Gatsby 5 + React 18** enfocados en:
+
+- Sistema de **schemas modulares**.
+- Consumo de **API GraphQL** (envío de leads y carga de configuración global `landingConfig`).
+- Migración/estandarización del **widget de precios** para consumir la **nueva API de precios vía GraphQL**.
+
+---
+
+## 2026-01 (últimos ajustes)
+
+### Schemas: modularización + bundling automático
+
+- **Fuente de verdad del contenido**: los contenidos y configuraciones de la landing siguen siendo consumidos desde `static/api/schema.json`.
+- **Schemas modulares** (desarrollo):
+  - Carpeta: `static/api/schemas/`
+  - Manifest: `static/api/schemas/_manifest.json`
+- **Bundling automático**:
+  - Script: `scripts/schemas.js`
+  - Comandos:
+    - `yarn schemas:bundle`
+    - `yarn schemas:watch`
+- **Cache busting / trigger file**:
+  - El bundling genera `src/constants/schema-version.js` con un timestamp.
+  - El hook `src/hooks/useAllSchemas.js` agrega `?v=<timestamp>` para evitar caché del navegador.
+
+**Beneficio**: se mantiene la DX de desarrollo (schemas por responsabilidad) y se optimiza producción (1 solo request al bundle `schema.json`).
+
+---
+
+### GraphQL: consumo de configuración global (`landingConfig`)
+
+- Se añadió el consumo de **configuración global** desde la API GraphQL del backend `rubacorp`.
+- **Hook**: `src/hooks/useAllSchemas.js`
+  - Carga el bundle de schemas (`API_SCHEMA`) y luego trae los globals desde GraphQL (`API_GRAPHQL`).
+  - Inserta el resultado en `schemaData.data.globals`.
+
+- **Query**: `src/graphql/globals.js` exporta `GET_GLOBALS`.
+- **Cliente**: `@digitalbooting/request-api` usando `createClient()`.
+- **Auth**: Header `X-API-Key` (`GATSBY_API_KEY`).
+
+**Motivación**: separar contenido “por landing” (schema bundle) de contenido “global corporativo” (landingConfig), manteniendo consistencia entre proyectos.
+
+---
+
+### GraphQL: envío de leads (mutación `createLead`)
+
+- **Hook principal**: `src/hooks/useZohoIntegration.js`
+  - Normaliza/sanitiza el payload.
+  - Envia a GraphQL vía `CREATE_LEAD`.
+  - Dispara tracking y eventos asociados.
+
+- **Mutation**: `src/graphql/leads.js` exporta `CREATE_LEAD`.
+- **Backend (rubacorp)**: resolver `app/GraphQL/Mutations/LeadMutations.php`.
+
+**Beneficio**: estandarización del envío de leads 2026 (auditoría, defaults, enriquecimiento de ubicación y consistencia de integración).
+
+---
+
+### Precios: widget `src/widgets/Price` (API GraphQL)
+
+- Se estandariza el consumo de precios hacia GraphQL (backend `rubacorp`).
+- **Query principal**:
+  - `prices(filter: PriceFilterInput, page, first)` → `PricePaginator { data, paginatorInfo }`
+  - Definición: `rubacorp/graphql/schemas/price.graphql`
+  - Resolver: `rubacorp/app/GraphQL/Queries/PriceQueries.php`
+
+- **Mutations disponibles (administración)**:
+  - `createPrice`, `updatePrice`, `deletePrice`
+  - Definición: `rubacorp/graphql/schemas/price.graphql`
+  - Resolver: `rubacorp/app/GraphQL/Mutations/PriceMutations.php`
+
+- **Arquitectura en el frontend**:
+  - `useFetchPrices()` ejecuta la carga y almacena el resultado en `schema.payload.fetch_prices`.
+  - `PriceDisplay` y `LegalText` consumen desde el contexto (`useSchema("fetch_prices")`).
+
+**Beneficios**:
+- Centraliza la fuente de precios en GraphQL (misma plataforma que leads y globals).
+- Permite evolucionar hacia trazabilidad/historial (ver `price-history.graphql`).
+- Mantiene el patrón de “carga única + consumo desde contexto” para evitar múltiples requests.
+
+---
+
+### Tracking: `src/layout/Layout/TrackingManager.js`
+
+- Se agregó un `TrackingManager` centralizado para **inyectar trackers de forma controlada** desde `Layout`.
+- Carga:
+  - **Digital Booting Analytics SDK** (`https://corp.ruba.com.mx/analytics/v1/digitalbooting.min.js`)
+  - **Google Analytics (GA)**
+  - **Google Tag Manager (GTM)** (+ `noscript` iframe)
+  - **Meta Pixel** (+ `noscript` img)
+  - **LinkedIn Insight** (+ `noscript` img)
+
+- Estrategia de carga (performance-first):
+  - Los scripts se cargan **después de la primera interacción** del usuario (`scroll`, `click`, `touchstart`).
+  - Incluye **fallback automático**: si no hay interacción, carga tras **3 segundos**.
+  - Previene duplicados usando `id` del script y `dataset.id`.
+
+- API global para eventos:
+  - Inicializa `window.__dbtagQueue__` y `window.dbtag(...)` para encolar eventos antes de que el SDK termine de cargar.
+
+- Configuración por variables de entorno:
+  - Usa `TRACKING_MANAGER` (desde `src/constants/urls.js`) que se arma con:
+    - `GATSBY_DB_ID`
+    - `GATSBY_GA_IDS` (lista separada por comas)
+    - `GATSBY_GTM_IDS` (lista separada por comas)
+    - `GATSBY_META_IDS` (opcional, lista separada por comas)
+    - `GATSBY_LINKEDIN_IDS` (opcional, lista separada por comas)
+
+---
+
+### Schemas: refactor de `contact.json`, `config.json`, `banner.json`
+
+- `static/api/schemas/contact.json`
+  - Se estandarizó `connection` como la fuente de verdad para formularios.
+  - Estructura por tipo (`whatsapp`, `brochure`, `contacto`) con:
+    - `enabled`, textos UI (`label`, `button`, `form_title`, `form_subtitle`, etc.)
+    - `config` (por ejemplo `form_type`, `message`, `number`/`file_name`)
+    - `layout` declarativo (grid de filas con `items`)
+  - Cada `item` define `interface` (`Input`/`Textarea`), `binding`, `placeholder`, `type`, `required`, etc.
+
+- `static/api/schemas/config.json`
+  - `settings.config` define configuración de integración (ej. `prime`, `type`) como arreglos.
+  - `settings.utms` centraliza defaults de UTMs (`utm_channel`, `utm_env`, etc.).
+
+- `static/api/schemas/banner.json`
+  - Se estandarizó `banners` con:
+    - `type` (ej. `v1`)
+    - `items[]` con banderas y scheduling (`enabled`, `mobile`, `available_at`, `expire_at`)
+    - campos de render (`link`, `image`, `title`) y alcance (`role`).
+
+---
+
+### Globals (GraphQL) + Local schemas: estrategia de override
+
+Estos refactors de schemas están directamente relacionados con el objeto `globals` que llega desde GraphQL.
+
+- **Fuente global (backend)**:
+  - `rubacorp/config/landings.php` define `landings.global`.
+  - Esa configuración se expone en GraphQL como `landingConfig`.
+
+- **Consumo en el template**:
+  - Query: `src/graphql/globals.js` (`GET_GLOBALS`)
+  - Carga: `src/hooks/useAllSchemas.js` inserta `landingConfig` dentro del bundle como `schema.payload.globals`.
+
+- **Regla de negocio**:
+  - **Global = defaults corporativos** (legal, footer, actions, banners, settings, etc.).
+  - **Local schema = override por landing**.
+
+#### Merge / sobreescritura (adapter)
+
+- Utilidad: `src/utils/adapter.js` exporta `adapterSchema($global, $local)`.
+- Comportamiento:
+  - Fusiona recursivamente **local sobre global**.
+  - Soporta objetos anidados.
+  - Para arrays, realiza merge por `id` (respeta el orden del arreglo global y sustituye/actualiza los elementos que coinciden).
+
+#### Dónde se aplica
+
+- `Footer`: `src/widgets/Footer/hooks.js`
+  - `adapterSchema(globals.footer, footer)` → permite customizar footer local sin perder defaults.
+
+- `Popup` (privacidad): `src/modules/Popup/index.js`
+  - `adapterSchema({ ...globals.legal.privacy, ...globals.actions.privacy }, privacy)`.
+
+- `Promotion`: `src/modules/Promotion/index.js`
+  - `adapterSchema(globals.actions.promotion, promotion)`.
+
+- `DeactivePage`: `src/layout/Layout/DeactivePage.js`
+  - `adapterSchema(globals.actions.deactive, deactive)`.
+
+- `Banners`: `src/widgets/Banner/index.js`
+  - Combina banners globales (`globals.banners`) con los locales (`banners.items`), permitiendo enriquecer/cambiar los banners por landing.
+
+**Objetivo**: habilitar una configuración corporativa consistente (GraphQL) y permitir ajustes locales (schemas) sin duplicar toda la configuración global.
+
+---
+
+### Forms: refactor de `src/modules/Form`
+
+- El módulo `Form` ahora consume el schema `connection` mediante `useSchema("connection")`.
+- Renderiza dinámicamente el formulario usando `connection[type].layout`.
+- `Element` actúa como factory de inputs (`Input` / `Textarea`) de `@quintara.ai/ui/components`.
+- Mantiene un estado interno (`state.js`) con:
+  - `defaultState`, `defaultErrors`, `placeholders`
+  - validación básica (longitud de `phone`, mínimo de `name`/`last_name`)
+
+**Beneficio**: el formulario queda 100% gobernado por schema (no hardcode), y se puede versionar/ajustar por landing sin tocar JSX.
+
+---
+
+### .env: ajustes de configuración
+
+- Se agregaron/estandarizaron variables para:
+  - `GATSBY_API_GRAPHQL` (ej. `https://corp.ruba.com.mx/gql`)
+  - `GATSBY_API_SCHEMA` (bundle de schemas)
+  - `GATSBY_API_KEY` (header `X-API-Key`)
+  - Tracking:
+    - `GATSBY_DB_ID`, `GATSBY_GA_IDS`, `GATSBY_GTM_IDS` (y opcionalmente `GATSBY_META_IDS`, `GATSBY_LINKEDIN_IDS`)
+
+**Nota**: `GATSBY_GA_IDS` y `GATSBY_GTM_IDS` soportan múltiples IDs separados por comas.
+
+## Variables de entorno relacionadas
+
+- **Schema bundle (estático)**:
+  - `GATSBY_API_SCHEMA` (por defecto `./api/schema.json`)
+
+- **GraphQL (rubacorp)**:
+  - `GATSBY_API_GRAPHQL` (URL completa del endpoint; el cliente se usa con `disableDefaultGraphqlEndpoint: true`)
+  - `GATSBY_API_KEY` (se envía como header `X-API-Key`)
+
+---
+
+## Notas para developers
+
+- El patrón recomendado es:
+  - **Contenido por landing**: `schema.json` (bundling de schemas modulares)
+  - **Contenido global**: `landingConfig` (GraphQL)
+  - **Acciones**: leads / precios / etc (GraphQL)
+
+- Si necesitas ubicar las definiciones del contrato GraphQL:
+  - `rubacorp/graphql/schemas/*.graphql`
+  - `rubacorp/app/GraphQL/Queries/*`
+  - `rubacorp/app/GraphQL/Mutations/*`

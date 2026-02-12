@@ -1,0 +1,14 @@
+.cache
+.vscode
+.qoda
+node_modules
+public
+.DS_Store
+target
+.firebase/
+yarn.lock
+package-lock.json
+yarn-error.log
+selenium/
+.env.development
+.env.production
